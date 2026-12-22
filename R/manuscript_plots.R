@@ -1,10 +1,12 @@
-# Manuscript plots
+# Manuscript plots: scico palette test version
+# Copy of manuscript_plots.R with viridis scales replaced by scico scales.
+# Browse palettes with scico::scico_palette_show().
 
 library(here)
 library(dplyr)
 library(tidyr)
 library(ggplot2)
-library(viridis)
+library(scico)
 library(sf)
 library(rnaturalearth)
 
@@ -25,9 +27,28 @@ select_years <- c(2007, 2010, 2013, 2017, 2021, 2024)
 # Set where to read data from
 results_dir <- here("Results", "Correlations epsilon")
 
-# Set output directory 
-out_dir <- here("output", "figures", "epsilon")
+# Set output directory (separate subfolder so viridis figures are not overwritten)
+out_dir <- here("output", "figures", "epsilon", "scico")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+
+# scico palettes to test; change these to compare options
+pal_model <- "batlow"   # discrete: model comparisons (replaces inferno)
+pal_depth <- "devon"    # discrete: depth layers (replaces mako)
+pal_density <- "batlow" # continuous: density maps (replaces viridis/inferno)
+pal_resid <- "vik"      # diverging: residuals (replaces RColorBrewer PuOr)
+dir_density <- 1       # -1 reverses the density palette (1 = palette's own order)
+
+# Range of each discrete palette to sample (0-1). Trim pale ends so the lightest
+# level stays visible on white; use begin = 0 and end = 1 for the full palette.
+# tofino is light at both ends, so raise begin as well as lowering end.
+begin_model <- 0
+end_model <- 0.8
+end_depth <- 0.7        # devon ends in white
+
+# Gear colours from the depth palette, shared by all gear plots: AT lightest
+# (matches >16m in depth_plot), BT darkest (matches <0.5m)
+gear_cols <- scico(3, palette = pal_depth, end = 0.6, direction = -1)
+names(gear_cols) <- c("AT", "AVO", "BT")
 
 # Conceptual model ------------------------------------------------------------
 # Define background rectangle regions (right column shading)
@@ -152,7 +173,7 @@ survey_locations <- ggplot(data = world) +
   geom_point(data = dat_loc %>% filter(Year %in% select_years), 
              aes(x = Lon, y = Lat, color = Gear), size = 0.5) +
   coord_sf(xlim = c(-179, -157), ylim = c(53.8, 63.5), expand = FALSE) +
-  scale_color_viridis(begin = 0.1, end = 0.9, discrete = TRUE, direction = -1) +
+  scale_color_manual(values = gear_cols) +
   theme(axis.title = element_blank(),
         axis.text = element_blank(),
         axis.ticks = element_blank(),
@@ -177,8 +198,8 @@ spatial_results <- function(interval) {
 
   plot <- ggplot(den_map) +
     geom_sf(aes(fill = value, color = value)) +
-    scale_fill_viridis(na.value = NA) +
-    scale_color_viridis(na.value = NA) +
+    scale_fill_scico(palette = pal_density, direction = dir_density, na.value = NA) +
+    scale_color_scico(palette = pal_density, direction = dir_density, na.value = NA) +
     facet_wrap(~year) +
     labs(fill = "Density", color = "Density") +
     theme(axis.title = element_blank(),
@@ -191,13 +212,6 @@ spatial_results <- function(interval) {
 # Apply function to each layer
 spatial_df <- lapply(labels, function(i) {
   df_out <- spatial_results(i) 
-  
-  ggsave(
-    filename = here(out_dir, paste0("density_", i, ".png")),
-    plot = df_out$plot,
-    width = 9, height = 6, units = "in", dpi = 300
-  )
-  
   return(df_out$df) 
 })
 
@@ -214,8 +228,8 @@ combined_df <- bind_rows(spatial_df, .id = "interval") %>%
 # Single, faceted plot of density
 ggplot(combined_df) +
   geom_sf(aes(fill = value, color = value)) +
-  scale_fill_viridis_c(na.value = NA, option = "inferno") +
-  scale_color_viridis_c(na.value = NA, option = "inferno") +
+  scale_fill_scico(palette = pal_density, direction = dir_density, na.value = NA) +
+  scale_color_scico(palette = pal_density, direction = dir_density, na.value = NA) +
   facet_grid(interval ~ year) + 
   labs(fill = "log(Density)", color = "log(Density)") +
   theme(
@@ -231,103 +245,42 @@ ggsave(
 )
  
 # Comparison plots ------------------------------------------------------------
-# Proportion available by depth
-depth_prop <- bind_rows(
-  bind_cols(
-    read.csv(here("Results", "no AVO 9-30", "availability_depth.csv")), 
-    Model = "1. No AVO"),
-  bind_cols(
-    read.csv(here("Results", "Results 9-25-26", "availability_depth.csv")), 
-    Model = "2. Base"),
-  bind_cols(
-    read.csv(here("Results", "Correlations 3F", "availability_depth.csv")), 
-    Model = "5. Cor. w/ epsilon & 3 factors"),
-  bind_cols(
-    read.csv(here("Results", "Correlations epsilon", "availability_depth.csv")),
-    Model = "4. Cor. w/ epsilon"
-  ),
-  bind_cols(
-    read.csv(here("Results", "Correlations no epsilon", "availability_depth.csv")),
-    Model = "3. Cor. w/out epsilon"
-  )
-) %>%
-  mutate(Height = factor(Height, levels = c(">16m", "3-16m", "0.5-3m", "<0.5m"))) %>%
-  # mutate(Model = factor(Model, levels = c("Original", "No epsilon", "Epsilon", "3 Factors"))) %>%
-  ggplot(.) +
-  geom_bar(aes(x = Year, y = Proportion, fill = Height), 
-           position = "fill", stat = "identity") +
-  scale_fill_viridis(option = "mako", discrete = TRUE, direction = -1, begin = 0.1, end = 0.9) +
-  facet_wrap(~ Model, ncol = 1)
-depth_prop
+#' Name model colours from the model palette
+#'
+#' Gives each model the colour `scale_*_scico_d()` would assign it, so the
+#' factor order (and therefore drawing order) can change without changing colours.
+#'
+#' @param models Character vector of model names, in colour order.
+#' @return Named character vector of hex colours.
+model_colors <- function(models) {
+  cols <- scico(length(models), palette = pal_model,
+                begin = begin_model, end = end_model)
+  names(cols) <- models
+  cols
+}
 
-ggsave(
-  depth_prop,
-  filename = here(out_dir, "compare_depth_prop.png"),
-  width = 4, height = 5, units = "in", dpi = 300
-)
-
-# Proportion available by gear type
-gear_prop <- bind_rows(
-  bind_cols(
-    read.csv(here("Results", "no AVO 9-30", "availability_gear.csv")), 
-    Model = "1. No AVO"),
-  bind_cols(
-    read.csv(here("Results", "Results 9-25-26", "availability_gear.csv")), 
-    Model = "2. Base"),
-  bind_cols(
-    read.csv(here("Results", "Correlations 3F", "availability_gear.csv")), 
-    Model = "5. Cor. w/ epsilon & 3 factors"),
-  bind_cols(
-    read.csv(here("Results", "Correlations epsilon", "availability_gear.csv")),
-    Model = "4. Cor. w/ epsilon"
-  ),
-  bind_cols(
-    read.csv(here("Results", "Correlations no epsilon", "availability_gear.csv")),
-    Model = "3. Cor. w/out epsilon"
-  )
-) %>%
-  ggplot(.) +
-    geom_ribbon(aes(x = Year, ymin = (Proportion - 2 * SD), ymax = (Proportion + 2 * SD), fill = Model), alpha = 0.3) +
-    geom_line(aes(x = Year, y = Proportion, color = Model)) +
-    scale_fill_viridis(na.value = NA, option = "inferno", discrete = TRUE, begin = 0.1, end = 0.9) +
-    scale_color_viridis(na.value = NA, option = "inferno", discrete = TRUE, begin = 0.1, end = 0.9) +
-    facet_wrap(~ Gear, ncol = 1) +
-    xlab("")
-gear_prop
-
-ggsave(
-  gear_prop,
-  filename = here(out_dir, "compare_gear_prop.png"),
-  width = 6, height = 5, units = "in", dpi = 300
-)
+# Levels later in the factor are drawn on top, so "No AVO" comes before
+# "Final Model"; colours and legend order follow model_cols_2 instead
+model_cols_2 <- model_colors(c("Final Model", "No AVO"))
+draw_order_2 <- c("No AVO", "Final Model")
 
 # Biomass available by depth
 index_depth_all <- bind_rows(
   bind_cols(
-    read.csv(here("Results", "no AVO 9-30", "index_depth.csv")), 
-    Model = "1. No AVO"),
-  bind_cols(
-    read.csv(here("Results", "Results 9-25-26", "index_depth.csv")), 
-    Model = "2. Base"),
-  bind_cols(
-    read.csv(here("Results", "Correlations 3F", "index_depth.csv")), 
-    Model = "5. Cor. w/ epsilon & 3 factors"),
+    read.csv(here("Results", "no AVO 12-22", "index_depth.csv")),
+    Model = "No AVO"),
   bind_cols(
     read.csv(here("Results", "Correlations epsilon", "index_depth.csv")),
-    Model = "4. Cor. w/ epsilon"
-  ),
-  bind_cols(
-    read.csv(here("Results", "Correlations no epsilon", "index_depth.csv")),
-    Model = "3. Cor. w/out epsilon"
-  )
+    Model = "Final Model")
 ) %>%
-  mutate(Height = factor(Height, levels = c(">16m", "3-16m", "0.5-3m", "<0.5m")))
+  mutate(Height = factor(Height, levels = c(">16m", "3-16m", "0.5-3m", "<0.5m")),
+         Model = factor(Model, levels = draw_order_2))
 
 ind_depth_compare <- ggplot(index_depth_all) +
   geom_ribbon(aes(x = Year, ymin = (Estimate - 2 * SD), ymax = (Estimate + 2 * SD), fill = Model), alpha = 0.3) +
   geom_line(aes(x = Year, y = Estimate, color = Model)) +
-  scale_fill_viridis(na.value = NA, option = "inferno", discrete = TRUE, begin = 0.1, end = 0.9) +
-  scale_color_viridis(na.value = NA, option = "inferno", discrete = TRUE, begin = 0.1, end = 0.9) +
+  scale_fill_manual(values = model_cols_2, breaks = names(model_cols_2)) +
+  scale_color_manual(values = model_cols_2, breaks = names(model_cols_2)) +
   ylab("Biomass (Mt)") + xlab("") +
   facet_wrap(~ Height)
 ind_depth_compare
@@ -362,8 +315,8 @@ ind_gear_compare <- ggplot(index_gear_all) +
   geom_ribbon(aes(x = Year, ymin = Estimate - 2 * SD, ymax = Estimate + 2 * SD, fill = Model), alpha = 0.3) +
   geom_line(aes(x = Year, y = Estimate, color = Model)) +
   # geom_point(aes(x = Year, y = Estimate, color = Model, shape = Model)) +
-  scale_fill_viridis(na.value = NA, option = "inferno", discrete = TRUE, begin = 0.1, end = 0.9) +
-  scale_color_viridis(na.value = NA, option = "inferno", discrete = TRUE, begin = 0.1, end = 0.9) +
+  scale_fill_manual(values = model_cols_2, breaks = names(model_cols_2)) +
+  scale_color_manual(values = model_cols_2, breaks = names(model_cols_2)) +
   facet_wrap(~ Gear, ncol = 1) +
   ylab("Biomass (Mt)") + xlab("")
 ind_gear_compare
@@ -376,12 +329,12 @@ ggsave(
 
 # Total biomass by survey (compared to assessment index) ----------------------
 index_gear <- bind_rows(
-  read.csv(here("Results", "Results 9-25-26", "index_depth.csv")) %>%
+  read.csv(here("Results", "no AVO 12-22", "index_depth.csv")) %>%
     inner_join(gear_heights, by = "Height", relationship = "many-to-many") %>%
-    mutate(Model = "1. Original"),
+    mutate(Model = "No AVO"),
   read.csv(here("Results", "Correlations epsilon", "index_depth.csv")) %>%
     inner_join(gear_heights, by = "Height", relationship = "many-to-many") %>% 
-    mutate(Model = "3. Cor. w/ epsilon")
+    mutate(Model = "Final Model")
 ) %>%
   summarize(
     .by = c(Year, Gear, Model),
@@ -419,14 +372,20 @@ at_index <- read.csv(here("data", "at_estimate.csv")) %>%
   ) %>%
   select(Year, Gear, Model, Estimate, lwr, upr)
 
+# Same approach with three models: "No AVO" drawn behind "Final Model"
+model_cols_3 <- model_colors(c("Estimate / Index", "Final Model", "No AVO"))
+
 all_indices <- bind_rows(index_gear, bt_index, at_index) %>%
-  mutate(lwr = pmax(0, lwr)) %>% # Clamp negative lower bounds to 0
-  ggplot() + 
+  mutate(lwr = pmax(0, lwr), # Clamp negative lower bounds to 0
+         Model = factor(Model, levels = c("Estimate / Index", "No AVO", "Final Model"))) %>%
+  ggplot() +
     geom_line(aes(x = Year, y = Estimate, color = Model), alpha = 0.6) +
     geom_errorbar(aes(x = Year, y = Estimate, ymin = lwr, ymax = upr, color = Model), width = 0.1, alpha = 0.4) +
-    geom_point(aes(x = Year, y = Estimate, color = Model)) +
+    geom_point(aes(x = Year, y = Estimate, color = Model, shape = Model)) +
     # geom_pointrange(aes(x = Year, y = Estimate, ymin = lwr, ymax = upr, color = Model), position = position_dodge(width = 0.4)) +
-    scale_color_viridis(na.value = NA, option = "inferno", discrete = TRUE, begin = 0.2, end = 0.7) +
+    scale_color_manual(values = model_cols_3, breaks = names(model_cols_3)) +
+    # Same breaks as colour so the two legends merge into one
+    scale_shape_discrete(breaks = names(model_cols_3)) +
     ylab("Biomass (Mt)") + xlab("") +
     coord_cartesian(ylim = c(0, NA)) +
     facet_wrap(~ Gear, ncol = 1)
@@ -438,13 +397,52 @@ ggsave(
   width = 7, height = 7, units = "in", dpi = 300
 )
 
-# Proportion by gear type and total index value vs. real life
-cowplot::plot_grid(gear_prop, all_indices, ncol = 2, labels = c("A", "B"))  # WHERE IS GEAR PROP
+# Proportion by depth and biomass by gear (avail_both) ------------------------
+# Version of avail_both from at_bt_ridge_correct.R for the model in results_dir,
+# with biomass available to each gear in panel B instead of proportion
 
-ggsave(
-  filename = here(out_dir, "compare_models.png"),
-  width = 11, height = 6, units = "in", dpi = 300
-)
+depth_plot <- read.csv(here(results_dir, "availability_depth.csv")) %>%
+  mutate(Height = factor(Height, levels = c(">16m", "3-16m", "0.5-3m", "<0.5m"))) %>%
+  ggplot() +
+  geom_bar(aes(x = Year, y = Proportion, fill = Height),
+           position = "fill", stat = "identity") +
+  scale_fill_scico_d(palette = pal_depth, direction = -1, end = end_depth) +
+  xlab("")
+
+# SDs are summed across depth layers, as in index_gear_all above
+index_gear_model <- read.csv(here(results_dir, "index_depth.csv")) %>%
+  inner_join(gear_heights, by = "Height", relationship = "many-to-many") %>%
+  summarize(
+    .by = c(Year, Gear),
+    Estimate = sum(Estimate),
+    SD = sum(SD)
+  ) %>%
+  mutate(Gear = factor(Gear, levels = c("AT", "BT")))
+
+# Mark years when each survey took place
+at_years <- unique(dat_loc$Year[dat_loc$Gear == "AT"])
+bt_years <- unique(dat_loc$Year[dat_loc$Gear == "BT"])
+survey_yr_index <- index_gear_model %>%
+  filter((Gear == "AT" & Year %in% at_years) |
+           (Gear == "BT" & Year %in% bt_years))
+
+biomass_gear_plot <- ggplot(index_gear_model) +
+  geom_ribbon(aes(x = Year, ymin = Estimate - 2 * SD, ymax = Estimate + 2 * SD,
+                  fill = Gear), alpha = 0.4) +
+  geom_line(aes(x = Year, y = Estimate, color = Gear)) +
+  geom_point(data = survey_yr_index,
+             aes(x = Year, y = Estimate, color = Gear, shape = Gear)) +
+  scale_color_manual(values = gear_cols) +
+  scale_fill_manual(values = gear_cols) +
+  coord_cartesian(ylim = c(0, NA)) +
+  ylab("Biomass (Mt)") + xlab("")
+
+avail_both <- cowplot::plot_grid(depth_plot, biomass_gear_plot,
+                                 labels = c("A", "B"), ncol = 1, align = "v")
+avail_both
+
+ggsave(avail_both, filename = here(out_dir, "avail_both.png"),
+       width = 150, height = 150, units = "mm", dpi = 300)
 
 # Residuals -------------------------------------------------------------------
 residuals <- readRDS(here(results_dir, "residuals.RDS")) %>%
@@ -453,8 +451,9 @@ residuals <- readRDS(here(results_dir, "residuals.RDS")) %>%
 
 ggplot(residuals) +
   geom_sf(aes(fill = Residual, color = Residual)) +
-  scale_color_distiller(palette = "PuOr") +
-  scale_fill_distiller(palette = "PuOr") +
+  # midpoint = 0 centres the diverging palette on zero residual
+  scale_color_scico(palette = pal_resid, midpoint = 0) +
+  scale_fill_scico(palette = pal_resid, midpoint = 0) +
   facet_wrap(~Year) +
   labs(
     fill = "Residual", 
