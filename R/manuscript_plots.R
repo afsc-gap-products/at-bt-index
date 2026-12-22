@@ -23,10 +23,10 @@ sf_use_s2(FALSE)  # turn off spherical geometry
 select_years <- c(2007, 2010, 2013, 2017, 2021, 2024)
 
 # Set where to read data from
-results_dir <- here("Results", "Correlations")
+results_dir <- here("Results", "Correlations epsilon")
 
 # Set output directory 
-out_dir <- here("output", "figures", "correlations")
+out_dir <- here("output", "figures", "epsilon")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 # Conceptual model ------------------------------------------------------------
@@ -234,18 +234,21 @@ ggsave(
 # Proportion available by depth
 depth_prop <- bind_rows(
   bind_cols(
+    read.csv(here("Results", "no AVO 9-30", "availability_depth.csv")), 
+    Model = "1. No AVO"),
+  bind_cols(
     read.csv(here("Results", "Results 9-25-26", "availability_depth.csv")), 
-    Model = "1. Original"),
+    Model = "2. Base"),
   bind_cols(
     read.csv(here("Results", "Correlations 3F", "availability_depth.csv")), 
-    Model = "4. Cor. w/ epsilon & 3 factors"),
+    Model = "5. Cor. w/ epsilon & 3 factors"),
   bind_cols(
     read.csv(here("Results", "Correlations epsilon", "availability_depth.csv")),
-    Model = "3. Cor. w/ epsilon"
+    Model = "4. Cor. w/ epsilon"
   ),
   bind_cols(
     read.csv(here("Results", "Correlations no epsilon", "availability_depth.csv")),
-    Model = "2. Cor. w/out epsilon"
+    Model = "3. Cor. w/out epsilon"
   )
 ) %>%
   mutate(Height = factor(Height, levels = c(">16m", "3-16m", "0.5-3m", "<0.5m"))) %>%
@@ -259,25 +262,28 @@ depth_prop
 
 ggsave(
   depth_prop,
-  filename = here(out_dir, "depth_proportion.png"),
+  filename = here(out_dir, "compare_depth_prop.png"),
   width = 4, height = 5, units = "in", dpi = 300
 )
 
 # Proportion available by gear type
 gear_prop <- bind_rows(
   bind_cols(
+    read.csv(here("Results", "no AVO 9-30", "availability_gear.csv")), 
+    Model = "1. No AVO"),
+  bind_cols(
     read.csv(here("Results", "Results 9-25-26", "availability_gear.csv")), 
-    Model = "1. Original"),
+    Model = "2. Base"),
   bind_cols(
     read.csv(here("Results", "Correlations 3F", "availability_gear.csv")), 
-    Model = "4. Cor. w/ epsilon & 3 factors"),
+    Model = "5. Cor. w/ epsilon & 3 factors"),
   bind_cols(
     read.csv(here("Results", "Correlations epsilon", "availability_gear.csv")),
-    Model = "3. Cor. w/ epsilon"
+    Model = "4. Cor. w/ epsilon"
   ),
   bind_cols(
     read.csv(here("Results", "Correlations no epsilon", "availability_gear.csv")),
-    Model = "2. Cor. w/out epsilon"
+    Model = "3. Cor. w/out epsilon"
   )
 ) %>%
   ggplot(.) +
@@ -291,25 +297,28 @@ gear_prop
 
 ggsave(
   gear_prop,
-  filename = here(out_dir, "gear_proportion.png"),
+  filename = here(out_dir, "compare_gear_prop.png"),
   width = 6, height = 5, units = "in", dpi = 300
 )
 
 # Biomass available by depth
 index_depth_all <- bind_rows(
   bind_cols(
+    read.csv(here("Results", "no AVO 9-30", "index_depth.csv")), 
+    Model = "1. No AVO"),
+  bind_cols(
     read.csv(here("Results", "Results 9-25-26", "index_depth.csv")), 
-    Model = "1. Original"),
+    Model = "2. Base"),
   bind_cols(
     read.csv(here("Results", "Correlations 3F", "index_depth.csv")), 
-    Model = "4. Cor. w/ epsilon & 3 factors"),
+    Model = "5. Cor. w/ epsilon & 3 factors"),
   bind_cols(
     read.csv(here("Results", "Correlations epsilon", "index_depth.csv")),
-    Model = "3. Cor. w/ epsilon"
+    Model = "4. Cor. w/ epsilon"
   ),
   bind_cols(
     read.csv(here("Results", "Correlations no epsilon", "index_depth.csv")),
-    Model = "2. Cor. w/out epsilon"
+    Model = "3. Cor. w/out epsilon"
   )
 ) %>%
   mutate(Height = factor(Height, levels = c(">16m", "3-16m", "0.5-3m", "<0.5m")))
@@ -370,9 +379,9 @@ index_gear <- bind_rows(
   read.csv(here("Results", "Results 9-25-26", "index_depth.csv")) %>%
     inner_join(gear_heights, by = "Height", relationship = "many-to-many") %>%
     mutate(Model = "1. Original"),
-  read.csv(here("Results", "Correlations 3F", "index_depth.csv")) %>%
+  read.csv(here("Results", "Correlations epsilon", "index_depth.csv")) %>%
     inner_join(gear_heights, by = "Height", relationship = "many-to-many") %>% 
-    mutate(Model = "4. Cor. w/ epsilon & 3 factors")
+    mutate(Model = "3. Cor. w/ epsilon")
 ) %>%
   summarize(
     .by = c(Year, Gear, Model),
@@ -385,8 +394,8 @@ index_gear <- bind_rows(
   ) %>%
   select(Year, Gear, Model, Estimate, lwr, upr)
 
-bt_index <- readRDS(here("data", "indices.RDS")) %>% 
-  filter(stratum == "EBS") %>%
+bt_index <- read.csv(here("data", "indices.csv")) %>% 
+  filter(region == "EBS") %>%
   filter(year %in% min(index_gear$Year):max(index_gear$Year)) %>%
   mutate(
     Estimate = est / 1e9, 
@@ -400,7 +409,7 @@ bt_index <- readRDS(here("data", "indices.RDS")) %>%
   ) %>%
   select(Year, Gear, Model, Estimate, lwr, upr)
 
-at_index <- read.csv(here("data", "2025", "at_estimate.csv")) %>%
+at_index <- read.csv(here("data", "at_estimate.csv")) %>%
   filter(Year %in% min(index_gear$Year):max(index_gear$Year)) %>%
   mutate(
     lwr = Estimate - Estimate * Error,
@@ -413,9 +422,10 @@ at_index <- read.csv(here("data", "2025", "at_estimate.csv")) %>%
 all_indices <- bind_rows(index_gear, bt_index, at_index) %>%
   mutate(lwr = pmax(0, lwr)) %>% # Clamp negative lower bounds to 0
   ggplot() + 
-    # geom_line(aes(x = Year, y = Estimate, color = Model), alpha = 0.2) +
-    # geom_errorbar(aes(x = Year, y = Estimate, ymin = lwr, ymax = upr, color = Model), width = 0.2) +
-    geom_pointrange(aes(x = Year, y = Estimate, ymin = lwr, ymax = upr, color = Model), position = position_dodge(width = 0.4)) +
+    geom_line(aes(x = Year, y = Estimate, color = Model), alpha = 0.6) +
+    geom_errorbar(aes(x = Year, y = Estimate, ymin = lwr, ymax = upr, color = Model), width = 0.1, alpha = 0.4) +
+    geom_point(aes(x = Year, y = Estimate, color = Model)) +
+    # geom_pointrange(aes(x = Year, y = Estimate, ymin = lwr, ymax = upr, color = Model), position = position_dodge(width = 0.4)) +
     scale_color_viridis(na.value = NA, option = "inferno", discrete = TRUE, begin = 0.2, end = 0.7) +
     ylab("Biomass (Mt)") + xlab("") +
     coord_cartesian(ylim = c(0, NA)) +
@@ -432,7 +442,7 @@ ggsave(
 cowplot::plot_grid(gear_prop, all_indices, ncol = 2, labels = c("A", "B"))  # WHERE IS GEAR PROP
 
 ggsave(
-  filename = here(out_wd, "compare_models.png"),
+  filename = here(out_dir, "compare_models.png"),
   width = 11, height = 6, units = "in", dpi = 300
 )
 
