@@ -23,6 +23,9 @@ results_dir <- here("Results", "Correlations")
 dir.create(results_dir, showWarnings = FALSE, recursive = TRUE)
 
 # Read in data and set up model inputs ----------------------------------------
+# Random starting values
+set.seed(123)
+
 year <- 2025  # static for now (but set up for updating annually)
 dat <- read.csv(here("data", year, "dat_all.csv")) 
 
