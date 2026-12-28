@@ -323,12 +323,6 @@ rep <- obj$report()
 # Check convergence
 opt$convergence
 opt$message
-max(abs(obj$gr(opt$par)))
-sdrep$pdHess
-
-# Check convergence
-opt$convergence
-opt$message
 max(abs(obj$gr(opt$par)))  # max gradient
 sdrep$pdHess  # Hessian pos def?
 
@@ -353,8 +347,8 @@ param_table$description <- case_when(
   grepl("mu_c", param_table$parameter) ~ "Median for layer",
   grepl("log_catchability", param_table$parameter) ~ "Log catchability for AVO",
   grepl("ln_kappa", param_table$parameter) ~ "Spatial decorrelation rate",
-  grepl("ln_tau_omega", param_table$parameter) ~ "Spatial variance per distance",
-  grepl("ln_tau_epsilon", param_table$parameter) ~ "Spatio-temporal variance per distance",
+  grepl("L_omega_vec", param_table$parameter) ~ "Spatial factor loading (omega)",
+  grepl("L_epsilon_vec", param_table$parameter) ~ "Spatio-temporal factor loading (epsilon)",
   grepl("ln_phi", param_table$parameter) ~ "Tweedie dispersion parameter",
   grepl("invf_p", param_table$parameter) ~ "Tweedie power parameter",
   grepl("ln_sd", param_table$parameter) ~ "Log SD of AR(1) process for beta_ct"
@@ -530,6 +524,8 @@ pairwise_plots <- function(df, labels, transform = identity, type) {
            width = 150, height = 150, units = "mm", dpi = 300, bg = "white")
   }
 }
+
+dir.create(here(results_dir, "pairwise"), showWarnings = FALSE)
 
 pairwise_effects <- pairwise_plots(
   df = effect_df,
@@ -730,11 +726,21 @@ ggsave(ind_depth_plot, filename = here(results_dir, "index_depth_plot.png"),
        width = 150, height = 90, units = "mm", dpi = 300)
 
 # Index by gear ---------------------------------------------------------------
+# 0.5-3m and 3-16m are sampled by both gears, so each layer is joined to every
+# gear that samples it (case_when() would assign shared layers to one gear only)
+gear_heights <- tribble(
+  ~Height,  ~Gear,
+  "<0.5m",  "BT",
+  "0.5-3m", "BT",
+  "3-16m",  "BT",
+  "0.5-3m", "AT",
+  "3-16m",  "AT",
+  ">16m",   "AT"
+)
+
 index_gear <- ind_depth %>%
-  mutate(Gear = case_when(
-    Height %in% c("<0.5m", "0.5-3m", "3-16m") ~ "BT",
-    Height %in% c("0.5-3m", "3-16m", ">16m") ~ "AT"
-  )) %>%
+  mutate(Height = as.character(Height)) %>%
+  inner_join(gear_heights, by = "Height", relationship = "many-to-many") %>%
   summarize(
     .by = c(Year, Gear),
     Estimate = sum(Estimate),
@@ -836,8 +842,6 @@ ggsave(index_both, filename = here(results_dir, "index_both.png"),
        width = 150, height = 150, units = "mm", dpi = 300)
 
 # Calculate cAIC --------------------------------------------------------------
-library(Matrix)
-
 # Extract conditional negative log-likelihood
 nll_cond <- obj$report()$nll_data
 

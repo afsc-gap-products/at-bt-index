@@ -27,7 +27,6 @@ local({  # Create temporary environment (nothing saved to global environment)
     "tweedie",
     "cowplot",
     "scico"
-    "Matrix"
   )
 
   # GitHub packages for the full model ("PackageName" = "repo/path")

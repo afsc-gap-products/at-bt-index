@@ -1,5 +1,5 @@
-# Manuscript plots: scico palette test version
-# Copy of manuscript_plots.R with viridis scales replaced by scico scales.
+# Manuscript plots
+# Colour palettes (scico) are set once near the top of the script.
 # Browse palettes with scico::scico_palette_show().
 
 library(here)
@@ -521,11 +521,10 @@ ggsave(
   width = 5, height = 5, units = "in", dpi = 300
 )
 
+# Join to gear_heights so layers sampled by both gears count towards both
 all_index_compare <- all_depth %>%
-  mutate(Gear = case_when(
-    Height %in% c("<0.5m", "0.5-3m", "3-16m") ~ "BT",
-    Height %in% c("0.5-3m", "3-16m", ">16m") ~ "AT"
-  )) %>%
+  mutate(Height = as.character(Height)) %>%
+  inner_join(gear_heights, by = "Height", relationship = "many-to-many") %>%
   summarize(
     .by = c(Model, Year, Gear),
     Estimate = sum(Estimate),
