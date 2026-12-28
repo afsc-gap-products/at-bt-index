@@ -468,8 +468,130 @@ ggplot(residuals) +
 
 ggsave(
   filename = here(out_dir, "residuals.png"),
-  width = 8, 
-  height = 6, 
-  units = "in", 
-  dpi = 300
+  width = 8, height = 6, units = "in", dpi = 300
 )
+
+# Comparison plots across model runs ------------------------------------------
+read_result <- function(folder, model_name, file_name) {
+  read.csv(here("Results", folder, file_name)) %>%
+    mutate(Model = model_name)
+}
+
+all_depth <- bind_rows(
+  read_result("Results 9-25-26", "all surveys", "index_depth.csv"),
+  read_result("new STVC", "ST q", "index_depth.csv"),
+  read_result("Correlations", "correlations", "index_depth.csv"),
+  read_result("no AVO updated", "no AVO", "index_depth.csv")
+) %>%
+  mutate(Model = factor(Model, levels = c("no AVO", "all surveys", "ST q", "correlations"))) %>%
+  mutate(Height = factor(Height, levels = c(">16m", "3-16m", "0.5-3m", "<0.5m"))) 
+
+all_depth_plot <- ggplot(all_depth) +
+    geom_ribbon(aes(x = Year, ymin = (Estimate - 2 * SD), ymax = (Estimate + 2 * SD), fill = Model), alpha = 0.3) +
+    geom_line(aes(x = Year, y = Estimate, color = Model)) +
+    geom_point(aes(x = Year, y = Estimate, color = Model, shape = Model)) +
+    ylab("Biomass (Mt)") + xlab("") +
+    facet_wrap(~ Height)
+all_depth_plot
+
+ggsave(
+  all_depth_plot,
+  filename = here(out_dir, "all_depth.png"),
+  width = 8, height = 5, units = "in", dpi = 300
+)
+
+# Proportion available by gear type
+all_gear_compare <- bind_rows(
+  read_result("Results 9-25-26", "all surveys", "availability_gear.csv"),
+  read_result("new STVC", "ST q", "availability_gear.csv"),
+  read_result("Correlations", "correlations", "availability_gear.csv"),
+  read_result("no AVO updated", "no AVO", "availability_gear.csv")
+) %>% 
+  mutate(Model = factor(Model, levels = c("no AVO", "all surveys", "ST q", "correlations")))
+
+ggplot(all_gear_compare) +
+    geom_ribbon(aes(x = Year, ymin = (Proportion - 2 * SD), ymax = (Proportion + 2 * SD), fill = Model), alpha = 0.3) +
+    geom_line(aes(x = Year, y = Proportion, color = Model)) +
+    geom_point(aes(x = Year, y = Proportion, color = Model, shape = Model)) +
+    facet_wrap(~ Gear, ncol = 1) +
+    xlab("")
+
+ggsave(
+  filename = here(out_dir, "all_gear_compare.png"),
+  width = 5, height = 5, units = "in", dpi = 300
+)
+
+all_index_compare <- all_depth %>%
+  mutate(Gear = case_when(
+    Height %in% c("<0.5m", "0.5-3m", "3-16m") ~ "BT",
+    Height %in% c("0.5-3m", "3-16m", ">16m") ~ "AT"
+  )) %>%
+  summarize(
+    .by = c(Model, Year, Gear),
+    Estimate = sum(Estimate),
+    SD = sum(SD)
+  ) 
+
+ggplot(all_index_compare) +
+    geom_ribbon(aes(x = Year, ymin = (Estimate - 2 * SD), ymax = (Estimate + 2 * SD), fill = Model), alpha = 0.3) +
+    geom_line(aes(x = Year, y = Estimate, color = Model)) +
+    geom_point(aes(x = Year, y = Estimate, color = Model, shape = Model)) +
+    facet_wrap(~ Gear, ncol = 1) +
+    xlab("") + ylab("Biomass")
+
+ggsave(
+  filename = here(out_dir, "all_index_compare.png"),
+  width = 5, height = 5, units = "in", dpi = 300
+)
+
+ggplot(all_gear_compare) +
+  geom_line(aes(x = Year, y = SD, color = Model), alpha = 0.4) +
+  geom_point(aes(x = Year, y = SD, color = Model)) +
+  facet_wrap(~ Gear, ncol = 1) +
+  xlab("") 
+
+ggsave(
+  filename = here(out_dir, "sd_compare.png"),
+  width = 5, height = 5, units = "in", dpi = 300
+)
+
+# Plot residuals across models
+resid_compare <- bind_rows(
+  readRDS(here("Results", "Results 9-25-26", "residuals.RDS")) %>% mutate(Model = "all surveys"),
+  readRDS(here("Results", "new STVC", "residuals.RDS")) %>% mutate(Model = "ST q"),
+  readRDS(here("Results", "Correlations", "residuals.RDS")) %>% mutate(Model = "correlations")
+) %>%
+  mutate(Model = factor(Model, levels = c("all surveys", "ST q", "correlations"))) %>%
+  mutate(Gear = factor(Gear, levels = c("AT3", "AT2", "AT1", "AVO3", "AVO2", "BT"))) %>%
+  filter(Year %in% select_years)
+
+for(g in unique(resid_compare$Gear)) {
+  p <- ggplot(resid_compare %>% filter(Gear == g)) +
+    geom_sf(aes(fill = Residual, color = Residual)) +
+    scale_color_distiller(palette = "PuOr") +
+    scale_fill_distiller(palette = "PuOr") +
+    facet_grid(Model ~ Year) +
+    labs(
+      fill = "Residual", 
+      color = "Residual"
+    ) +
+    theme(
+      axis.title = element_blank(),
+      axis.text = element_blank(),
+      axis.ticks = element_blank()
+    ) +
+    ggtitle(g)
+  
+  ggsave(
+    filename = here(out_dir, paste0("residuals_", g, ".png")),
+    plot = p, width = 8, height = 6, units = "in", dpi = 300
+  )
+}
+
+# Compare cAIC across models
+cAIC <- bind_rows(
+  read_result("Results 9-25-26", "all surveys", "cAIC.csv"),
+  read_result("new STVC", "ST q", "cAIC.csv"),
+  read_result("Correlations", "correlations", "cAIC.csv")
+) %>%
+  mutate(Model = factor(Model, levels = c("all surveys", "ST q", "correlations")))
