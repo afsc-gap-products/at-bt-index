@@ -25,14 +25,15 @@ sf_use_s2(FALSE)  # turn off spherical geometry
 select_years <- c(2007, 2010, 2013, 2017, 2021, 2024)
 
 # Set where to read data from
-results_dir <- here("Results", "Correlations epsilon")
+results_dir <- here("Results", "4F 281226")
 
 # Set output directory (separate subfolder so viridis figures are not overwritten)
-out_dir <- here("output", "figures", "epsilon", "scico")
+out_dir <- here("output", "figures", "4F")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 # scico palettes to test; change these to compare options
 pal_model <- "batlow"   # discrete: model comparisons (replaces inferno)
+pal_compare <- "hawaii" # discrete: comparisons across model runs
 pal_depth <- "devon"    # discrete: depth layers (replaces mako)
 pal_density <- "batlow" # continuous: density maps (replaces viridis/inferno)
 pal_resid <- "vik"      # diverging: residuals (replaces RColorBrewer PuOr)
@@ -43,6 +44,8 @@ dir_density <- 1       # -1 reverses the density palette (1 = palette's own orde
 # tofino is light at both ends, so raise begin as well as lowering end.
 begin_model <- 0
 end_model <- 0.8
+begin_compare <- 0
+end_compare <- 0.8
 end_depth <- 0.7        # devon ends in white
 
 # Gear colours from the depth palette, shared by all gear plots: AT lightest
@@ -152,7 +155,7 @@ dat_avail <- bind_rows(at, bt, avo) %>%
 avail <- ggplot(dat_avail) +
   geom_tile(aes(x = year, y = gear, fill = Available), color = "gray") +
   facet_wrap(~ depth_layer, ncol = 1) +
-  scale_fill_manual(values = c("transparent", "#3d5297")) +
+  scale_fill_manual(values = c("transparent", "#2F62A0")) +
   theme(legend.position = "none") +
   xlab("") + ylab("") +
   theme_sleek()
@@ -251,10 +254,12 @@ ggsave(
 #' factor order (and therefore drawing order) can change without changing colours.
 #'
 #' @param models Character vector of model names, in colour order.
+#' @param palette scico palette name.
+#' @param begin,end Range of the palette to sample (0-1).
 #' @return Named character vector of hex colours.
-model_colors <- function(models) {
-  cols <- scico(length(models), palette = pal_model,
-                begin = begin_model, end = end_model)
+model_colors <- function(models, palette = pal_model,
+                         begin = begin_model, end = end_model) {
+  cols <- scico(length(models), palette = palette, begin = begin, end = end)
   names(cols) <- models
   cols
 }
@@ -372,18 +377,20 @@ at_index <- read.csv(here("data", "at_estimate.csv")) %>%
   ) %>%
   select(Year, Gear, Model, Estimate, lwr, upr)
 
-# Same approach with three models: "No AVO" drawn behind "Final Model"
-model_cols_3 <- model_colors(c("Estimate / Index", "Final Model", "No AVO"))
+# Final Model and No AVO keep their model_cols_2 colours; Estimate / Index
+# takes the midpoint of the model palette range so it differs from both
+col_index <- scico(3, palette = pal_model, begin = begin_model, end = end_model)[2]
+model_cols_3 <- c("Estimate / Index" = col_index, model_cols_2)
 
 all_indices <- bind_rows(index_gear, bt_index, at_index) %>%
   mutate(lwr = pmax(0, lwr), # Clamp negative lower bounds to 0
          Model = factor(Model, levels = c("Estimate / Index", "No AVO", "Final Model"))) %>%
   ggplot() +
+    geom_ribbon(aes(x = Year, y = Estimate, ymin = lwr, ymax = upr, fill = Model), alpha = 0.3) +
     geom_line(aes(x = Year, y = Estimate, color = Model), alpha = 0.6) +
-    geom_errorbar(aes(x = Year, y = Estimate, ymin = lwr, ymax = upr, color = Model), width = 0.1, alpha = 0.4) +
     geom_point(aes(x = Year, y = Estimate, color = Model, shape = Model)) +
-    # geom_pointrange(aes(x = Year, y = Estimate, ymin = lwr, ymax = upr, color = Model), position = position_dodge(width = 0.4)) +
     scale_color_manual(values = model_cols_3, breaks = names(model_cols_3)) +
+    scale_fill_manual(values = model_cols_3, breaks = names(model_cols_3)) +
     # Same breaks as colour so the two legends merge into one
     scale_shape_discrete(breaks = names(model_cols_3)) +
     ylab("Biomass (Mt)") + xlab("") +
@@ -472,26 +479,44 @@ ggsave(
 )
 
 # Comparison plots across model runs ------------------------------------------
-read_result <- function(folder, model_name, file_name) {
-  read.csv(here("Results", folder, file_name)) %>%
-    mutate(Model = model_name)
+# Model runs to compare: results folder and plot label. Row order sets the
+# colours, the legend order and the drawing order (later rows on top).
+compare_runs <- tribble(
+  ~folder,        ~Model,
+  "no AVO 12-22", "no AVO",
+  "3F 281226",    "3F",
+  "4F 281226",    "4F"
+)
+compare_cols <- model_colors(compare_runs$Model, palette = pal_compare,
+                             begin = begin_compare, end = end_compare)
+
+# Read one results file from every comparison run and return a data frame of all runs
+read_runs <- function(file_name, runs = compare_runs) {
+  reader <- if (grepl("\\.RDS$", file_name)) readRDS else read.csv
+  Map(\(folder, model) {
+    reader(here("Results", folder, file_name)) %>% mutate(Model = model)
+  }, runs$folder, runs$Model) %>%
+    bind_rows() %>%
+    mutate(Model = factor(Model, levels = runs$Model))
 }
 
-all_depth <- bind_rows(
-  read_result("Results 9-25-26", "all surveys", "index_depth.csv"),
-  read_result("new STVC", "ST q", "index_depth.csv"),
-  read_result("Correlations", "correlations", "index_depth.csv"),
-  read_result("no AVO updated", "no AVO", "index_depth.csv")
-) %>%
-  mutate(Model = factor(Model, levels = c("no AVO", "all surveys", "ST q", "correlations"))) %>%
-  mutate(Height = factor(Height, levels = c(">16m", "3-16m", "0.5-3m", "<0.5m"))) 
+# Shared colour, fill and shape scales so the legends merge
+compare_scales <- list(
+  scale_color_manual(values = compare_cols, breaks = names(compare_cols)),
+  scale_fill_manual(values = compare_cols, breaks = names(compare_cols)),
+  scale_shape_discrete(breaks = names(compare_cols))
+)
+
+all_depth <- read_runs("index_depth.csv") %>%
+  mutate(Height = factor(Height, levels = c(">16m", "3-16m", "0.5-3m", "<0.5m")))
 
 all_depth_plot <- ggplot(all_depth) +
-    geom_ribbon(aes(x = Year, ymin = (Estimate - 2 * SD), ymax = (Estimate + 2 * SD), fill = Model), alpha = 0.3) +
-    geom_line(aes(x = Year, y = Estimate, color = Model)) +
-    geom_point(aes(x = Year, y = Estimate, color = Model, shape = Model)) +
-    ylab("Biomass (Mt)") + xlab("") +
-    facet_wrap(~ Height)
+  geom_ribbon(aes(x = Year, ymin = (Estimate - 2 * SD), ymax = (Estimate + 2 * SD), fill = Model), alpha = 0.3) +
+  geom_line(aes(x = Year, y = Estimate, color = Model)) +
+  geom_point(aes(x = Year, y = Estimate, color = Model, shape = Model)) +
+  compare_scales +
+  ylab("Biomass (Mt)") + xlab("") +
+  facet_wrap(~ Height)
 all_depth_plot
 
 ggsave(
@@ -501,20 +526,15 @@ ggsave(
 )
 
 # Proportion available by gear type
-all_gear_compare <- bind_rows(
-  read_result("Results 9-25-26", "all surveys", "availability_gear.csv"),
-  read_result("new STVC", "ST q", "availability_gear.csv"),
-  read_result("Correlations", "correlations", "availability_gear.csv"),
-  read_result("no AVO updated", "no AVO", "availability_gear.csv")
-) %>% 
-  mutate(Model = factor(Model, levels = c("no AVO", "all surveys", "ST q", "correlations")))
+all_gear_compare <- read_runs("availability_gear.csv")
 
 ggplot(all_gear_compare) +
-    geom_ribbon(aes(x = Year, ymin = (Proportion - 2 * SD), ymax = (Proportion + 2 * SD), fill = Model), alpha = 0.3) +
-    geom_line(aes(x = Year, y = Proportion, color = Model)) +
-    geom_point(aes(x = Year, y = Proportion, color = Model, shape = Model)) +
-    facet_wrap(~ Gear, ncol = 1) +
-    xlab("")
+  geom_ribbon(aes(x = Year, ymin = (Proportion - 2 * SD), ymax = (Proportion + 2 * SD), fill = Model), alpha = 0.3) +
+  geom_line(aes(x = Year, y = Proportion, color = Model)) +
+  geom_point(aes(x = Year, y = Proportion, color = Model, shape = Model)) +
+  compare_scales +
+  facet_wrap(~ Gear, ncol = 1) +
+  xlab("")
 
 ggsave(
   filename = here(out_dir, "all_gear_compare.png"),
@@ -529,14 +549,15 @@ all_index_compare <- all_depth %>%
     .by = c(Model, Year, Gear),
     Estimate = sum(Estimate),
     SD = sum(SD)
-  ) 
+  )
 
 ggplot(all_index_compare) +
-    geom_ribbon(aes(x = Year, ymin = (Estimate - 2 * SD), ymax = (Estimate + 2 * SD), fill = Model), alpha = 0.3) +
-    geom_line(aes(x = Year, y = Estimate, color = Model)) +
-    geom_point(aes(x = Year, y = Estimate, color = Model, shape = Model)) +
-    facet_wrap(~ Gear, ncol = 1) +
-    xlab("") + ylab("Biomass")
+  geom_ribbon(aes(x = Year, ymin = (Estimate - 2 * SD), ymax = (Estimate + 2 * SD), fill = Model), alpha = 0.3) +
+  geom_line(aes(x = Year, y = Estimate, color = Model)) +
+  geom_point(aes(x = Year, y = Estimate, color = Model, shape = Model)) +
+  compare_scales +
+  facet_wrap(~ Gear, ncol = 1) +
+  xlab("") + ylab("Biomass (Mt)")
 
 ggsave(
   filename = here(out_dir, "all_index_compare.png"),
@@ -546,8 +567,9 @@ ggsave(
 ggplot(all_gear_compare) +
   geom_line(aes(x = Year, y = SD, color = Model), alpha = 0.4) +
   geom_point(aes(x = Year, y = SD, color = Model)) +
+  compare_scales[1] +
   facet_wrap(~ Gear, ncol = 1) +
-  xlab("") 
+  xlab("")
 
 ggsave(
   filename = here(out_dir, "sd_compare.png"),
@@ -555,42 +577,32 @@ ggsave(
 )
 
 # Plot residuals across models
-resid_compare <- bind_rows(
-  readRDS(here("Results", "Results 9-25-26", "residuals.RDS")) %>% mutate(Model = "all surveys"),
-  readRDS(here("Results", "new STVC", "residuals.RDS")) %>% mutate(Model = "ST q"),
-  readRDS(here("Results", "Correlations", "residuals.RDS")) %>% mutate(Model = "correlations")
-) %>%
-  mutate(Model = factor(Model, levels = c("all surveys", "ST q", "correlations"))) %>%
-  mutate(Gear = factor(Gear, levels = c("AT3", "AT2", "AT1", "AVO3", "AVO2", "BT"))) %>%
-  filter(Year %in% select_years)
+# resid_compare <- read_runs("residuals.RDS") %>%
+#   mutate(Gear = factor(Gear, levels = c("AT3", "AT2", "AT1", "AVO3", "AVO2", "BT"))) %>%
+#   filter(Year %in% select_years)
 
-for(g in unique(resid_compare$Gear)) {
-  p <- ggplot(resid_compare %>% filter(Gear == g)) +
-    geom_sf(aes(fill = Residual, color = Residual)) +
-    scale_color_distiller(palette = "PuOr") +
-    scale_fill_distiller(palette = "PuOr") +
-    facet_grid(Model ~ Year) +
-    labs(
-      fill = "Residual", 
-      color = "Residual"
-    ) +
-    theme(
-      axis.title = element_blank(),
-      axis.text = element_blank(),
-      axis.ticks = element_blank()
-    ) +
-    ggtitle(g)
-  
-  ggsave(
-    filename = here(out_dir, paste0("residuals_", g, ".png")),
-    plot = p, width = 8, height = 6, units = "in", dpi = 300
-  )
-}
+# for (g in unique(resid_compare$Gear)) {
+#   p <- ggplot(resid_compare %>% filter(Gear == g)) +
+#     geom_sf(aes(fill = Residual, color = Residual)) +
+#     scale_color_scico(palette = pal_resid, midpoint = 0) +
+#     scale_fill_scico(palette = pal_resid, midpoint = 0) +
+#     facet_grid(Model ~ Year) +
+#     labs(
+#       fill = "Residual",
+#       color = "Residual"
+#     ) +
+#     theme(
+#       axis.title = element_blank(),
+#       axis.text = element_blank(),
+#       axis.ticks = element_blank()
+#     ) +
+#     ggtitle(g)
 
-# Compare cAIC across models
-cAIC <- bind_rows(
-  read_result("Results 9-25-26", "all surveys", "cAIC.csv"),
-  read_result("new STVC", "ST q", "cAIC.csv"),
-  read_result("Correlations", "correlations", "cAIC.csv")
-) %>%
-  mutate(Model = factor(Model, levels = c("all surveys", "ST q", "correlations")))
+#   ggsave(
+#     filename = here(out_dir, paste0("residuals_", g, ".png")),
+#     plot = p, width = 8, height = 6, units = "in", dpi = 300
+#   )
+# }
+
+# # Compare cAIC across models
+# cAIC <- read_runs("cAIC.csv")
